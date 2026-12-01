@@ -2,6 +2,9 @@ name: JDCloud RE-SS-01 baseline build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
