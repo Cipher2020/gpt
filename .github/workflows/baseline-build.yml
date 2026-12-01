@@ -21,9 +21,12 @@ jobs:
 
       - name: Fetch pinned LEDE source
         run: |
-          git clone https://github.com/coolsnowwolf/lede.git lede
+          mkdir lede
           cd lede
-          git checkout dc66310547ae96ff36a80c6df404f6bb7a1af6a4
+          git init
+          git remote add origin https://github.com/coolsnowwolf/lede.git
+          git fetch --depth=1 origin dc66310547ae96ff36a80c6df404f6bb7a1af6a4
+          git checkout --detach FETCH_HEAD
           echo "LEDE_SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Select Linux 6.6 for qualcommax
