@@ -5,11 +5,13 @@ import { connect } from 'ubus';
 
 const ubus = connect();
 const DB = '/etc/client-history.json';
+const TMP_DB = '/tmp/client-history.json';
+const PERSIST_INTERVAL = 300;
 const MAX_DEVICES = 512;
 const WIRED_GRACE = 300;
 
 function read_db() {
-	let raw = readfile(DB);
+	let raw = readfile(TMP_DB) ?? readfile(DB);
 	if (!raw)
 		return { devices: {} };
 
@@ -24,11 +26,19 @@ function read_db() {
 	}
 }
 
-function save_db(db) {
-	let tmp = DB + '.tmp';
+function write_atomic(path, db) {
+	let tmp = path + '.tmp';
 	if (writefile(tmp, sprintf('%.J\n', db)) == null)
 		return false;
-	return rename(tmp, DB) != null;
+	return rename(tmp, path) != null;
+}
+
+function save_db(db, persist) {
+	if (!write_atomic(TMP_DB, db))
+		return false;
+	if (persist)
+		return write_atomic(DB, db);
+	return true;
 }
 
 function norm_mac(mac) {
@@ -139,9 +149,11 @@ function poll() {
 	let db = read_db();
 	let leases = read_leases();
 	let active = {};
+	let persist = false;
 	let boot_id = trim(readfile('/proc/sys/kernel/random/boot_id') ?? '');
 
 	if (db.boot_id && boot_id && db.boot_id != boot_id) {
+		persist = true;
 		for (let mac, d in db.devices) {
 			if (d.is_online) {
 				d.is_online = false;
@@ -167,6 +179,7 @@ function poll() {
 
 	for (let mac, item in active) {
 		if (!db.devices[mac]) {
+			persist = true;
 			db.devices[mac] = {
 				mac,
 				first_online: 0,
@@ -197,6 +210,7 @@ function poll() {
 
 		if (detected_online) {
 			if (!d.is_online) {
+				persist = true;
 				d.online_since = now;
 				d.first_online = d.first_online || now;
 			}
@@ -211,6 +225,7 @@ function poll() {
 			d.last_seen = now;
 		}
 		else if (d.is_online) {
+			persist = true;
 			if (d.last_poll && now > d.last_poll)
 				d.total_online = (d.total_online ?? 0) + Math.min(now - d.last_poll, 60);
 			d.is_online = false;
@@ -275,7 +290,7 @@ function set_label(request) {
 		return { success: false, error: 'Device not found' };
 
 	db.devices[mac].label = label;
-	save_db(db);
+	save_db(db, true);
 	return { success: true };
 }
 
