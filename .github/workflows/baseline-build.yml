@@ -2,6 +2,9 @@ name: Redmi Router AC2100 firmware build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 concurrency:
   group: firmware-build-${{ github.ref }}
@@ -43,6 +46,7 @@ jobs:
           ./scripts/feeds install -a
           mkdir -p feeds/luci/applications
           cp -a ../package/luci-app-clienthistory feeds/luci/applications/
+          ./scripts/feeds install luci-app-clienthistory
 
       - name: Configure Xiaomi Redmi Router AC2100 with OPKG and client history
         run: |
