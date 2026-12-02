@@ -1,7 +1,10 @@
-name: Redmi Router AC2100 baseline build
+name: Redmi Router AC2100 firmware build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 concurrency:
   group: firmware-build-${{ github.ref }}
@@ -36,7 +39,15 @@ jobs:
           git checkout --detach FETCH_HEAD
           echo "LEDE_SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-      - name: Configure Xiaomi Redmi Router AC2100 with OPKG
+      - name: Update and install LEDE feeds
+        run: |
+          cd lede
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          mkdir -p feeds/luci/applications
+          cp -a ../package/luci-app-clienthistory feeds/luci/applications/
+
+      - name: Configure Xiaomi Redmi Router AC2100 with OPKG and client history
         run: |
           cd lede
           cat > .config <<'EOF'
@@ -45,22 +56,31 @@ jobs:
           CONFIG_TARGET_ramips_mt7621_DEVICE_xiaomi_redmi-router-ac2100=y
           CONFIG_USE_APK=n
           CONFIG_PACKAGE_opkg=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-ssl=y
+          CONFIG_PACKAGE_luci-app-commands=y
+          CONFIG_PACKAGE_luci-app-clienthistory=y
+          CONFIG_PACKAGE_rpcd-mod-ucode=y
+          CONFIG_PACKAGE_ucode-mod-ubus=y
+          CONFIG_PACKAGE_ip-full=y
           EOF
           make defconfig
           grep -q '^CONFIG_TARGET_ramips=y$' .config
           grep -q '^CONFIG_TARGET_ramips_mt7621=y$' .config
           grep -q '^CONFIG_TARGET_ramips_mt7621_DEVICE_xiaomi_redmi-router-ac2100=y$' .config
           grep -q '^CONFIG_PACKAGE_opkg=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-clienthistory=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci=y$' .config
           if grep -q '^CONFIG_USE_APK=y$' .config; then
             echo "ERROR: APK package manager is enabled; OPKG is required."
             exit 1
           fi
-          grep -E '^(CONFIG_TARGET_ARCH_PACKAGES|CONFIG_PACKAGE_opkg|CONFIG_USE_APK)=' .config || true
+          grep -E '^(CONFIG_TARGET_ARCH_PACKAGES|CONFIG_PACKAGE_(opkg|luci|luci-ssl|luci-app-commands|luci-app-clienthistory|rpcd-mod-ucode|ucode-mod-ubus|ip-full)|CONFIG_USE_APK)=' .config || true
 
       - name: Download sources
         run: |
           cd lede
-          make download -j2
+          make download -j4
 
       - name: Compile firmware
         run: |
@@ -70,7 +90,7 @@ jobs:
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: redmi-ac2100-opkg-baseline
+          name: redmi-ac2100-clienthistory-opkg
           path: |
             lede/bin/targets/ramips/mt7621/
           if-no-files-found: error
