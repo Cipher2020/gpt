@@ -1,0 +1,15 @@
+{
+  "luci-app-clienthistory": {
+    "description": "Read client history and edit device labels",
+    "read": {
+      "ubus": {
+        "luci.clienthistory": [ "status" ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "luci.clienthistory": [ "set_label" ]
+      }
+    }
+  }
+}
