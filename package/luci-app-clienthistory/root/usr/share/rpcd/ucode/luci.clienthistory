@@ -252,7 +252,11 @@ function poll() {
 		delete db.devices[device_keys[i]];
 
 	db.updated = now;
-	save_db(db);
+	if (persist || now - (db.persisted_at ?? 0) >= PERSIST_INTERVAL) {
+		db.persisted_at = now;
+		persist = true;
+	}
+	save_db(db, persist);
 	return db;
 }
 
