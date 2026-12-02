@@ -38,8 +38,10 @@ jobs:
 
       - name: Update and install LEDE feeds
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/custom"
+          cp -a "$GITHUB_WORKSPACE/package/luci-app-clienthistory" "$GITHUB_WORKSPACE/custom/"
           cd lede
-          echo "src-link custom $GITHUB_WORKSPACE/package" >> feeds.conf.default
+          echo "src-cpy custom $GITHUB_WORKSPACE/custom" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
