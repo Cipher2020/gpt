@@ -78,13 +78,14 @@ function collect_wireless(active) {
 				type: 'Wi-Fi',
 				ip: '',
 				hostname: '',
-				signal: info?.signal
+				signal: info?.signal,
+				recent_only: false
 			};
 		}
 	}
 }
 
-function collect_neighbours(active, leases) {
+function collect_neighbours(active) {
 	let fd = popen('ip neigh show 2>/dev/null');
 	if (!fd)
 		return;
@@ -96,7 +97,7 @@ function collect_neighbours(active, leases) {
 
 		let dev = '';
 		let mac = '';
-		let state = p[-1];
+		let state = p[length(p) - 1];
 
 		for (let i = 0; i < length(p); i++) {
 			if (p[i] == 'dev' && i + 1 < length(p))
@@ -110,30 +111,25 @@ function collect_neighbours(active, leases) {
 		if (dev != 'br-lan' && !match(dev, /^br-lan\./))
 			continue;
 
-		let online = state in [ 'REACHABLE', 'DELAY', 'PROBE', 'PERMANENT' ];
+		let online = state == 'REACHABLE' || state == 'DELAY' ||
+			state == 'PROBE' || state == 'PERMANENT';
 		let recent = state == 'STALE';
 		if (!online && !recent)
 			continue;
 
-		active[mac] ??= {
-			type: '有线',
-			ip: '',
-			hostname: '',
-			neighbour_state: state,
-			recent_only: recent
-		};
-
-		if (online) {
-			active[mac].type = '有线';
-			active[mac].neighbour_state = state;
-			active[mac].recent_only = false;
+		if (!active[mac] || (online && active[mac].recent_only)) {
+			active[mac] = {
+				type: '有线',
+				ip: p[0],
+				hostname: '',
+				neighbour_state: state,
+				recent_only: recent
+			};
 		}
-		else if (!active[mac].type) {
-			active[mac].type = '有线';
-			active[mac].recent_only = true;
+		else if (active[mac].type == 'Wi-Fi') {
+			if (!active[mac].ip)
+				active[mac].ip = p[0];
 		}
-
-		active[mac].ip = p[0];
 	}
 	fd.close();
 }
@@ -143,13 +139,30 @@ function poll() {
 	let db = read_db();
 	let leases = read_leases();
 	let active = {};
+	let boot_id = trim(readfile('/proc/sys/kernel/random/boot_id') ?? '');
+
+	if (db.boot_id && boot_id && db.boot_id != boot_id) {
+		for (let mac, d in db.devices) {
+			if (d.is_online) {
+				d.is_online = false;
+				d.last_offline = now;
+				d.online_since = 0;
+			}
+		}
+	}
+	db.boot_id = boot_id;
 
 	collect_wireless(active);
-	collect_neighbours(active, leases);
+	collect_neighbours(active);
 
 	for (let mac, lease in leases) {
 		if (!active[mac])
-			active[mac] = { type: '未知', ip: lease.ip, hostname: lease.hostname, recent_only: true };
+			active[mac] = {
+				type: '未知',
+				ip: lease.ip,
+				hostname: lease.hostname,
+				recent_only: true
+			};
 	}
 
 	for (let mac, item in active) {
@@ -170,13 +183,15 @@ function poll() {
 			online_since: 0,
 			total_online: 0,
 			last_poll: now,
+			last_active: 0,
+			last_seen: 0,
 			is_online: false,
 			label: ''
 		};
 
 		let detected_online = !item.recent_only;
 		if (item.type == '有线' && item.recent_only && d.is_online &&
-		    now - (d.last_online ?? 0) <= WIRED_GRACE)
+		    now - (d.last_active ?? 0) <= WIRED_GRACE)
 			detected_online = true;
 
 		if (detected_online) {
@@ -184,14 +199,19 @@ function poll() {
 				d.online_since = now;
 				d.first_online = d.first_online || now;
 			}
-			else if (d.online_since && d.last_poll && now > d.last_poll) {
+			else if (d.last_poll && now > d.last_poll) {
 				d.total_online = (d.total_online ?? 0) + Math.min(now - d.last_poll, 60);
 			}
+
+			if (!item.recent_only)
+				d.last_active = now;
 			d.is_online = true;
 			d.last_online = now;
 			d.last_seen = now;
 		}
 		else if (d.is_online) {
+			if (d.last_poll && now > d.last_poll)
+				d.total_online = (d.total_online ?? 0) + Math.min(now - d.last_poll, 60);
 			d.is_online = false;
 			d.last_offline = now;
 			d.online_since = 0;
@@ -205,12 +225,11 @@ function poll() {
 		db.devices[mac] = d;
 	}
 
-	// Preserve devices that have left the network and cap storage growth.
-	let keys = sort(keys(db.devices), (a, b) =>
+	let device_keys = sort(keys(db.devices), (a, b) =>
 		(db.devices[b].last_seen ?? db.devices[b].last_online ?? 0) -
 		(db.devices[a].last_seen ?? db.devices[a].last_online ?? 0));
-	for (let i = MAX_DEVICES; i < length(keys); i++)
-		delete db.devices[keys[i]];
+	for (let i = MAX_DEVICES; i < length(device_keys); i++)
+		delete db.devices[device_keys[i]];
 
 	db.updated = now;
 	save_db(db);
@@ -220,13 +239,13 @@ function poll() {
 function status() {
 	let db = read_db();
 	let result = [];
+	let now = time();
 
 	for (let mac, d in db.devices) {
 		let item = { ...d };
-		if (item.is_online && item.online_since)
-			item.current_online = (item.total_online ?? 0) + Math.max(0, time() - item.online_since);
-		else
-			item.current_online = item.total_online ?? 0;
+		item.current_online = (item.total_online ?? 0);
+		if (item.is_online && item.last_poll)
+			item.current_online += Math.max(0, now - item.last_poll);
 		push(result, item);
 	}
 
@@ -236,7 +255,7 @@ function status() {
 		return (b.last_seen ?? 0) - (a.last_seen ?? 0);
 	});
 
-	return { devices: result, updated: db.updated ?? 0, now: time() };
+	return { devices: result, updated: db.updated ?? 0, now };
 }
 
 function set_label(request) {
