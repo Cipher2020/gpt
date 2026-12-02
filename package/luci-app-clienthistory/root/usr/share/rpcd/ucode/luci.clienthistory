@@ -184,11 +184,12 @@ function poll() {
 	}
 
 	for (let mac, d in db.devices) {
+		let has_item = active[mac] != null;
 		let item = active[mac] ?? {};
-		let detected_online = item && !item.recent_only;
-		let wired_recent = (item && item.recent_only &&
+		let detected_online = has_item && !item.recent_only;
+		let wired_recent = (has_item && item.recent_only &&
 			(item.type == '有线' || d.connection == '有线')) ||
-			(!item && d.connection == '有线');
+			(!has_item && d.connection == '有线');
 
 		if (!detected_online && wired_recent && d.is_online &&
 		    now - (d.last_active ?? 0) <= WIRED_GRACE)
