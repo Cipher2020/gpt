@@ -2,6 +2,9 @@ name: Redmi Router AC2100 firmware build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 concurrency:
   group: firmware-build-${{ github.ref }}
