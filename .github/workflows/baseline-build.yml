@@ -39,11 +39,9 @@ jobs:
       - name: Update and install LEDE feeds
         run: |
           cd lede
+          echo "src-link custom $GITHUB_WORKSPACE/package" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          mkdir -p feeds/luci/applications
-          cp -a ../package/luci-app-clienthistory feeds/luci/applications/
-          ./scripts/feeds install luci-app-clienthistory
 
       - name: Configure Xiaomi Redmi Router AC2100 with OPKG and client history
         run: |
