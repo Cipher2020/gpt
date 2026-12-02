@@ -166,31 +166,31 @@ function poll() {
 	}
 
 	for (let mac, item in active) {
-		if (leases[mac]) {
-			if (!item.ip)
-				item.ip = leases[mac].ip;
-			if (!item.hostname)
-				item.hostname = leases[mac].hostname;
+		if (!db.devices[mac]) {
+			db.devices[mac] = {
+				mac,
+				first_online: 0,
+				last_online: 0,
+				last_offline: 0,
+				online_since: 0,
+				total_online: 0,
+				last_poll: now,
+				last_active: 0,
+				last_seen: 0,
+				is_online: false,
+				label: ''
+			};
 		}
 	}
 
-	for (let mac, item in active) {
-		let d = db.devices[mac] ?? {
-			mac,
-			first_online: 0,
-			last_online: 0,
-			last_offline: 0,
-			online_since: 0,
-			total_online: 0,
-			last_poll: now,
-			last_active: 0,
-			last_seen: 0,
-			is_online: false,
-			label: ''
-		};
+	for (let mac, d in db.devices) {
+		let item = active[mac] ?? {};
+		let detected_online = item && !item.recent_only;
+		let wired_recent = (item && item.recent_only &&
+			(item.type == '有线' || d.connection == '有线')) ||
+			(!item && d.connection == '有线');
 
-		let detected_online = !item.recent_only;
-		if (item.type == '有线' && item.recent_only && d.is_online &&
+		if (!detected_online && wired_recent && d.is_online &&
 		    now - (d.last_active ?? 0) <= WIRED_GRACE)
 			detected_online = true;
 
@@ -203,7 +203,7 @@ function poll() {
 				d.total_online = (d.total_online ?? 0) + Math.min(now - d.last_poll, 60);
 			}
 
-			if (!item.recent_only)
+			if (item && !item.recent_only)
 				d.last_active = now;
 			d.is_online = true;
 			d.last_online = now;
@@ -217,14 +217,18 @@ function poll() {
 			d.online_since = 0;
 		}
 
-		d.ip = item.ip || d.ip || '';
-		d.hostname = item.hostname || d.hostname || 'Unknown';
-		d.connection = item.type || d.connection || '未知';
+		if (item.ip)
+			d.ip = item.ip;
+		if (item.hostname)
+			d.hostname = item.hostname;
+		d.ip = d.ip || '';
+		d.hostname = d.hostname || 'Unknown';
+		if (item.type && item.type != '未知')
+			d.connection = item.type;
+		d.connection = d.connection || '未知';
 		d.neighbour_state = item.neighbour_state || '';
 		d.last_poll = now;
-		db.devices[mac] = d;
 	}
-
 	let device_keys = sort(keys(db.devices), (a, b) =>
 		(db.devices[b].last_seen ?? db.devices[b].last_online ?? 0) -
 		(db.devices[a].last_seen ?? db.devices[a].last_online ?? 0));
