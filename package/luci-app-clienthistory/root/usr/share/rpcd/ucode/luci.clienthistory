@@ -1,0 +1,280 @@
+'use strict';
+
+import { readfile, writefile, popen, rename } from 'fs';
+import { connect } from 'ubus';
+
+const ubus = connect();
+const DB = '/etc/client-history.json';
+const MAX_DEVICES = 512;
+const WIRED_GRACE = 300;
+
+function read_db() {
+	let raw = readfile(DB);
+	if (!raw)
+		return { devices: {} };
+
+	try {
+		let db = json(raw);
+		if (type(db.devices) != 'object')
+			db.devices = {};
+		return db;
+	}
+	catch (e) {
+		return { devices: {} };
+	}
+}
+
+function save_db(db) {
+	let tmp = DB + '.tmp';
+	if (writefile(tmp, sprintf('%.J\n', db)) == null)
+		return false;
+	return rename(tmp, DB) != null;
+}
+
+function norm_mac(mac) {
+	return lc(mac ?? '');
+}
+
+function valid_mac(mac) {
+	return match(mac, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) != null;
+}
+
+function read_leases() {
+	let result = {};
+	let raw = readfile('/tmp/dhcp.leases') ?? '';
+
+	for (let line in split(raw, '\n')) {
+		let p = split(trim(line), /\s+/);
+		if (length(p) < 4 || !valid_mac(norm_mac(p[1])))
+			continue;
+
+		let mac = norm_mac(p[1]);
+		result[mac] = {
+			ip: p[2] == '*' ? '' : p[2],
+			hostname: p[3] == '*' ? '' : p[3]
+		};
+	}
+
+	return result;
+}
+
+function collect_wireless(active) {
+	let objects = ubus.list() ?? [];
+
+	for (let name in objects) {
+		if (!match(name, /^hostapd\./))
+			continue;
+
+		let reply = ubus.call(name, 'get_clients', {});
+		if (type(reply?.clients) != 'object')
+			continue;
+
+		for (let mac, info in reply.clients) {
+			mac = norm_mac(mac);
+			if (!valid_mac(mac))
+				continue;
+
+			active[mac] = {
+				type: 'Wi-Fi',
+				ip: '',
+				hostname: '',
+				signal: info?.signal
+			};
+		}
+	}
+}
+
+function collect_neighbours(active, leases) {
+	let fd = popen('ip neigh show 2>/dev/null');
+	if (!fd)
+		return;
+
+	for (let line = fd.read('line'); length(line); line = fd.read('line')) {
+		let p = split(trim(line), /\s+/);
+		if (length(p) < 4)
+			continue;
+
+		let dev = '';
+		let mac = '';
+		let state = p[-1];
+
+		for (let i = 0; i < length(p); i++) {
+			if (p[i] == 'dev' && i + 1 < length(p))
+				dev = p[i + 1];
+			if (p[i] == 'lladdr' && i + 1 < length(p))
+				mac = norm_mac(p[i + 1]);
+		}
+
+		if (!valid_mac(mac))
+			continue;
+		if (dev != 'br-lan' && !match(dev, /^br-lan\./))
+			continue;
+
+		let online = state in [ 'REACHABLE', 'DELAY', 'PROBE', 'PERMANENT' ];
+		let recent = state == 'STALE';
+		if (!online && !recent)
+			continue;
+
+		active[mac] ??= {
+			type: '有线',
+			ip: '',
+			hostname: '',
+			neighbour_state: state,
+			recent_only: recent
+		};
+
+		if (online) {
+			active[mac].type = '有线';
+			active[mac].neighbour_state = state;
+			active[mac].recent_only = false;
+		}
+		else if (!active[mac].type) {
+			active[mac].type = '有线';
+			active[mac].recent_only = true;
+		}
+
+		active[mac].ip = p[0];
+	}
+	fd.close();
+}
+
+function poll() {
+	let now = time();
+	let db = read_db();
+	let leases = read_leases();
+	let active = {};
+
+	collect_wireless(active);
+	collect_neighbours(active, leases);
+
+	for (let mac, lease in leases) {
+		if (!active[mac])
+			active[mac] = { type: '未知', ip: lease.ip, hostname: lease.hostname, recent_only: true };
+	}
+
+	for (let mac, item in active) {
+		if (leases[mac]) {
+			if (!item.ip)
+				item.ip = leases[mac].ip;
+			if (!item.hostname)
+				item.hostname = leases[mac].hostname;
+		}
+	}
+
+	for (let mac, item in active) {
+		let d = db.devices[mac] ?? {
+			mac,
+			first_online: 0,
+			last_online: 0,
+			last_offline: 0,
+			online_since: 0,
+			total_online: 0,
+			last_poll: now,
+			is_online: false,
+			label: ''
+		};
+
+		let detected_online = !item.recent_only;
+		if (item.type == '有线' && item.recent_only && d.is_online &&
+		    now - (d.last_online ?? 0) <= WIRED_GRACE)
+			detected_online = true;
+
+		if (detected_online) {
+			if (!d.is_online) {
+				d.online_since = now;
+				d.first_online = d.first_online || now;
+			}
+			else if (d.online_since && d.last_poll && now > d.last_poll) {
+				d.total_online = (d.total_online ?? 0) + Math.min(now - d.last_poll, 60);
+			}
+			d.is_online = true;
+			d.last_online = now;
+			d.last_seen = now;
+		}
+		else if (d.is_online) {
+			d.is_online = false;
+			d.last_offline = now;
+			d.online_since = 0;
+		}
+
+		d.ip = item.ip || d.ip || '';
+		d.hostname = item.hostname || d.hostname || 'Unknown';
+		d.connection = item.type || d.connection || '未知';
+		d.neighbour_state = item.neighbour_state || '';
+		d.last_poll = now;
+		db.devices[mac] = d;
+	}
+
+	// Preserve devices that have left the network and cap storage growth.
+	let keys = sort(keys(db.devices), (a, b) =>
+		(db.devices[b].last_seen ?? db.devices[b].last_online ?? 0) -
+		(db.devices[a].last_seen ?? db.devices[a].last_online ?? 0));
+	for (let i = MAX_DEVICES; i < length(keys); i++)
+		delete db.devices[keys[i]];
+
+	db.updated = now;
+	save_db(db);
+	return db;
+}
+
+function status() {
+	let db = read_db();
+	let result = [];
+
+	for (let mac, d in db.devices) {
+		let item = { ...d };
+		if (item.is_online && item.online_since)
+			item.current_online = (item.total_online ?? 0) + Math.max(0, time() - item.online_since);
+		else
+			item.current_online = item.total_online ?? 0;
+		push(result, item);
+	}
+
+	result = sort(result, (a, b) => {
+		if (a.is_online != b.is_online)
+			return a.is_online ? -1 : 1;
+		return (b.last_seen ?? 0) - (a.last_seen ?? 0);
+	});
+
+	return { devices: result, updated: db.updated ?? 0, now: time() };
+}
+
+function set_label(request) {
+	let mac = norm_mac(request.args.mac);
+	let label = trim(request.args.label ?? '');
+
+	if (!valid_mac(mac) || length(label) > 64)
+		return { success: false, error: 'Invalid MAC or label too long' };
+
+	let db = read_db();
+	if (!db.devices[mac])
+		return { success: false, error: 'Device not found' };
+
+	db.devices[mac].label = label;
+	save_db(db);
+	return { success: true };
+}
+
+return {
+	'luci.clienthistory': {
+		status: {
+			call: function() {
+				return status();
+			}
+		},
+		poll: {
+			call: function(request) {
+				if (request.info.acl.user != 'root')
+					exit(UBUS_STATUS_PERMISSION_DENIED);
+				poll();
+				return { success: true };
+			}
+		},
+		set_label: {
+			args: { mac: '', label: '' },
+			call: function(request) {
+				return set_label(request);
+			}
+		}
+	}
+};
