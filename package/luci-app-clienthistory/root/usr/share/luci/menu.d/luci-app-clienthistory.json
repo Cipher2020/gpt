@@ -1,0 +1,13 @@
+{
+  "admin/network/clienthistory": {
+    "title": "在线终端",
+    "order": 86,
+    "action": {
+      "type": "view",
+      "path": "clienthistory"
+    },
+    "depends": {
+      "acl": [ "luci-app-clienthistory" ]
+    }
+  }
+}
