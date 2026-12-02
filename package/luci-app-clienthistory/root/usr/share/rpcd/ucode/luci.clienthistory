@@ -218,7 +218,7 @@ function poll() {
 				d.total_online = (d.total_online ?? 0) + Math.min(now - d.last_poll, 60);
 			}
 
-			if (item && !item.recent_only)
+			if (has_item && !item.recent_only)
 				d.last_active = now;
 			d.is_online = true;
 			d.last_online = now;
