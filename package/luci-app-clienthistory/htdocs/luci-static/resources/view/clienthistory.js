@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require ui';
+'require poll';
 
 const callStatus = rpc.declare({
 	object: 'luci.clienthistory',
@@ -31,6 +32,8 @@ function date(value) {
 }
 
 return view.extend({
+	pollRegistered: false,
+
 	load: function() {
 		return callStatus();
 	},
@@ -69,7 +72,7 @@ return view.extend({
 							E('div', { 'class': 'right' }, [
 								E('button', {
 									'class': 'btn',
-									'click': ui.createHandlerFn(this, function() {
+									'click': function() {
 										setLabel(d.mac, input.value).then(function() {
 											ui.hideModal();
 											window.location.reload();
@@ -88,7 +91,19 @@ return view.extend({
 			]));
 		}
 
-		return E('div', { 'class': 'cbi-map' }, [
+		return if (!this.pollRegistered) {
+			this.pollRegistered = true;
+			const self = this;
+			poll.add(function() {
+				return callStatus().then(function(next) {
+					const root = document.getElementById('clienthistory-root');
+					if (root)
+						root.replaceWith(self.render(next));
+				});
+			}, 15);
+		}
+
+		return E('div', { 'class': 'cbi-map', 'id': 'clienthistory-root' }, [
 			E('h2', {}, _('在线终端与历史记录')),
 			E('p', {}, _('状态由路由器后台每 15 秒采集一次。无线在线状态以 hostapd 关联信息为准；有线设备结合邻居表判断，闲置设备可能显示为离线或最近活动。')),
 			E('p', {}, _('最近采集时间：') + date(data?.updated)),
