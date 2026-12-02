@@ -77,12 +77,14 @@ return view.extend({
 											ui.hideModal();
 											window.location.reload();
 										});
-									})
+									}
 								}, _('保存')),
 								' ',
 								E('button', {
 									'class': 'btn',
-									'click': ui.hideModal
+									'click': function() {
+										ui.hideModal();
+									}
 								}, _('取消'))
 							])
 						]);
@@ -91,7 +93,7 @@ return view.extend({
 			]));
 		}
 
-		return if (!this.pollRegistered) {
+		if (!this.pollRegistered) {
 			this.pollRegistered = true;
 			const self = this;
 			poll.add(function() {
