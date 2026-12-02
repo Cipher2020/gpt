@@ -1,32 +1,38 @@
-# Device and kernel baseline
+# Redmi AC2100 test platform and online-terminal feature
 
-## Device identity
+## Device and build target
 
-- Board: `jdcloud,re-ss-01`
-- Model: JDCloud RE-SS-01 / AX1800 Pro
-- SoC family reported by the upstream device profile: `ipq6000`
-- OpenWrt target: `qualcommax/ipq60xx`
-- Device profile: `jdcloud_re-ss-01`
+- Device: Xiaomi Redmi Router AC2100
+- Target: `ramips/mt7621`
+- Device profile: `xiaomi_redmi-router-ac2100`
+- Package architecture: `mipsel_24kc`
+- Source: `https://github.com/coolsnowwolf/lede`, master pinned to `dc66310547ae96ff36a80c6df404f6bb7a1af6a4` in the baseline workflow
+- Package manager: OPKG; keep `CONFIG_USE_APK` disabled and explicitly select `CONFIG_PACKAGE_opkg=y`
 
-## Upstream source inspection
+The earlier JDCloud RE-SS-01 / qualcommax work is preserved on branch `jdcloud-arthur-baseline`.
 
-At the pinned LEDE master revision `dc66310547ae96ff36a80c6df404f6bb7a1af6a4`:
+## FanchmWrt online-terminal research
 
-- `target/linux/qualcommax/Makefile` defaults to Linux 6.18.
-- `target/linux/qualcommax/config-6.6` exists.
-- `target/linux/qualcommax/patches-6.6` exists.
-- Generic `backport-6.6`, `hack-6.6`, and `pending-6.6` patch directories exist.
-- `target/linux/qualcommax/image/ipq60xx.mk` defines the `jdcloud_re-ss-01` profile using the eMMC image recipe.
+The FanchmWrt implementation is not just a LuCI view:
 
-The baseline workflow changes only the qualcommax kernel patch version selector from 6.18 to 6.6 in its temporary LEDE checkout. It does not modify the upstream repository or this project's source history.
+- Its `fwxd` userspace daemon maintains client state and exposes data through ubus.
+- Its client structure includes `online_time` and `offline_time`.
+- The daemon reads `/proc/net/af_client` for kernel-reported client information.
+- That proc entry is supplied by FanchmWrt's own `fwx.ko` kernel module, so the daemon cannot simply be copied into an unmodified LEDE build and expected to work.
 
-## Image safety
+FanchmWrt's README also contains a personal-use-only restriction for its parental-control feature source. This project will implement only the requested generic client-presence/timestamp functionality independently, rather than copying its application/URL inspection or parental-control implementation.
 
-The upstream profile defines eMMC image outputs. This project must not create raw GPT-writing instructions or substitute images from another device. A generated image is not considered safe to flash until its image type, metadata, upgrade compatibility, and boot-slot behavior have been checked against the running router and its recovery method.
+## Independent LEDE implementation plan
 
-## Build stages
+1. Identify associated wireless clients through the supported wireless/hostapd interfaces.
+2. Identify wired and LAN clients using the kernel neighbor table and bridge forwarding database, with DHCP leases used only to enrich IP/hostname data.
+3. Track state transitions by MAC address and timestamp them using the router's local clock.
+4. Persist a small bounded history so online/offline times survive daemon restarts.
+5. Expose a read-only ubus/rpcd API.
+6. Add a LuCI page showing online state, MAC, IP, hostname, connection type, first/last online time, and last offline time.
 
-1. Build an uncustomized device baseline with Linux 6.6.
-2. Confirm the build completes and inspect generated image names and metadata.
-3. Add requested packages and custom ARM64 binaries in separate, testable stages.
-4. Only then prepare the final flash instructions.
+A generic implementation must account for sleep/power-save clients, stale ARP/neighbor entries, DHCP lease retention, IPv6, and wired bridge behavior. The UI should distinguish "currently associated" from "recently seen" rather than treating every cached neighbor as online.
+
+## Binary compatibility
+
+The AC2100 target uses `mipsel_24kc`, not ARM64. EasyTier and FileBrowser must be rebuilt for or explicitly verified against this target. Never place an ARM64 executable into this firmware.
