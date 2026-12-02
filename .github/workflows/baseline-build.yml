@@ -15,16 +15,47 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
+      # Free the standard GitHub-hosted runner's preinstalled software space
+      # before checking out or downloading the large OpenWrt/LEDE source tree.
+      - name: Free disk space
+        run: |
+          echo "Disk usage before cleanup:"
+          df -h /
+          sudo du -xhd1 /usr /opt /home/runner 2>/dev/null | sort -h | tail -30 || true
+
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /usr/local/share/powershell
+
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          sudo rm -rf /tmp/*
+
+          echo "Disk usage after cleanup:"
+          df -h /
+          df -ih /
+
       - name: Checkout firmware configuration
         uses: actions/checkout@v4
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
             gettext git libncurses-dev libssl-dev python3 python3-venv \
             rsync unzip zlib1g-dev file wget
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          echo "Disk usage after dependencies:"
+          df -h /
 
       - name: Fetch pinned LEDE source
         run: |
@@ -35,6 +66,10 @@ jobs:
           git fetch --depth=1 origin dc66310547ae96ff36a80c6df404f6bb7a1af6a4
           git checkout --detach FETCH_HEAD
           echo "LEDE_SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          cd ..
+          echo "Disk usage after source checkout:"
+          df -h /
+          du -sh lede
 
       - name: Update and install LEDE feeds
         run: |
@@ -44,6 +79,10 @@ jobs:
           echo "src-cpy custom $GITHUB_WORKSPACE/custom" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          cd ..
+          echo "Disk usage after feeds:"
+          df -h /
+          du -sh lede
 
       - name: Configure Xiaomi Redmi Router AC2100 with OPKG and client history
         run: |
@@ -79,10 +118,17 @@ jobs:
         run: |
           cd lede
           make download -j4
+          cd ..
+          echo "Disk usage after downloads:"
+          df -h /
+          du -sh lede lede/dl 2>/dev/null || true
 
       - name: Compile firmware
         run: |
           cd lede
+          echo "Disk usage before compilation:"
+          df -h /
+          df -ih /
           make -j2 V=s
 
       - name: Upload firmware artifacts
