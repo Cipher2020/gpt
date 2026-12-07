@@ -1,0 +1,22 @@
+{
+  "luci-app-terminal-manager": {
+    "description": "Access to Terminal Manager",
+    "read": {
+      "ubus": {
+        "luci.terminal-manager": [
+          "devices",
+          "summary",
+          "history",
+          "get_mode"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "luci.terminal-manager": [
+          "set_mode"
+        ]
+      }
+    }
+  }
+}
